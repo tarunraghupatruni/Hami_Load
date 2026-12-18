@@ -20,7 +20,7 @@ stages.push({ duration: '3m', target: 0 });
 export const options = {
   ...journeyOptions,
   setupTimeout: '20m',
-  cloud: { name: 'Hami Care concurrent appointment journey' },
+  cloud: { name: production && __ENV.HAMI_BOOK_APPOINTMENTS !== '1' ? 'Hami Care concurrent patient journey' : 'Hami Care concurrent appointment journey' },
   scenarios: {
     [production ? 'prod_stepped' : 'staging_cloud']: { executor: 'ramping-vus', startVUs: 0, stages, gracefulRampDown: '30s' },
   },

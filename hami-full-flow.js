@@ -55,6 +55,7 @@ const stagingLoad = kind === 'load-staging';
 const cloudStaging = stagingLoad && __ENV.HAMI_CLOUD_STAGING === '1';
 const steppedProd = prodLoad && __ENV.HAMI_STEPPED_PROD === '1';
 const steppedLoad = cloudStaging || steppedProd;
+const patientOnly = steppedProd && __ENV.HAMI_BOOK_APPOINTMENTS !== '1';
 const loadFlow = kind === 'load-dev' || prodLoad || stagingLoad;
 const batchSetting = __ENV.LOAD_BATCH_USERS ?? (prodLoad ? __ENV.PROD_BATCH_USERS : __ENV.DEV_BATCH_USERS);
 const batchMode = batchSetting !== undefined;
@@ -86,8 +87,8 @@ if (loadFlow) {
   if (cloudStaging && (base !== 'https://staging.hami.care/api/v1' || batchMode || __ENV.LOAD_REGISTRATION_GATE || !__ENV.HAMI_STAGING_DOCTOR_EMAILS?.trim())) {
     throw new Error('Cloud staging requires the staging URL, an approved doctor roster and no local registration gate or batch settings.');
   }
-  if (steppedProd && (base !== 'https://admin.hami.care/api/v1' || batchMode || registrationGate || !__ENV.HAMI_PROD_DOCTOR_EMAILS?.trim())) {
-    throw new Error('Stepped production requires the production URL, a doctor roster and no local registration gate or batch settings.');
+  if (steppedProd && (base !== 'https://admin.hami.care/api/v1' || batchMode || registrationGate || (!patientOnly && !__ENV.HAMI_PROD_DOCTOR_EMAILS?.trim()))) {
+    throw new Error('Stepped production requires the production URL and no local registration gate or batch settings. Booking mode also requires a doctor roster.');
   }
   if (!matchingBase || vus > (steppedLoad ? 10000 : 1000) ||
       !['booking', 'order', 'paid'].includes(loadStage) || (!liveSlotLoad && !batchMode && !__ENV.LOAD_SLOTS_FILE) ||
@@ -218,10 +219,10 @@ export const options = {
   thresholds: doctorSetupOnly ? { checks: ['rate==1'] } : loadFlow ? {
     checks: ['rate>0.99'],
     'http_req_duration{traffic:backend}': ['min>=0'],
-    'http_req_duration{name:POST /user/appointments}': ['p(95)<2000'],
+    ...(!patientOnly ? { 'http_req_duration{name:POST /user/appointments}': ['p(95)<2000'] } : {}),
     ...(batchMode || repeatedLoad ? { patient_signups: ['count==' + patientCount] } : {}),
     flows_completed: ['count==' + patientCount],
-    appointments_accepted: ['count==' + expectedAppointments],
+    ...(!patientOnly ? { appointments_accepted: ['count==' + expectedAppointments] } : {}),
     ...(loadStage !== 'booking' ? { payment_orders_created: ['count==' + expectedAppointments] } : {}),
     ...(loadStage === 'paid' ? { payments_verified: ['count==' + expectedAppointments] } : {}),
   } : {
@@ -855,6 +856,7 @@ function setupLoadWithLiveSlots() {
 }
 
 export function setup() {
+  if (patientOnly) return {};
   if (liveSlotLoad || batchMode) return setupLoadWithLiveSlots();
   if (loadFlow) {
     const slots = loadSlots.slice(0, vus);
@@ -921,7 +923,7 @@ function verifyLoadPayment(token, doctor, profile) {
 }
 
 function runLoadIteration(data, index) {
-  if (steppedLoad && !data.slots[index]) {
+  if (steppedLoad && !patientOnly && !data.slots[index]) {
     exec.test.abort('No preassigned appointment slot for VU ' + exec.vu.idInTest + '.');
   }
   const profileIndex = index % profiles.length;
@@ -938,9 +940,9 @@ function runLoadIteration(data, index) {
           return;
         }
       }
-      const doctorIndex = steppedLoad ? data.doctorIndexes[index] : liveSlotLoad ? index % data.doctors.length : profileIndex;
-      const doctor = data.doctors[doctorIndex];
-      const token = liveSlotLoad && index === 0 ? data.firstPatient : registerAndLogin('patient', name);
+      const doctorIndex = patientOnly ? undefined : steppedLoad ? data.doctorIndexes[index] : liveSlotLoad ? index % data.doctors.length : profileIndex;
+      const doctor = patientOnly ? undefined : data.doctors[doctorIndex];
+      const token = !patientOnly && liveSlotLoad && index === 0 ? data.firstPatient : registerAndLogin('patient', name);
       const profile = addProfile(token, name);
       if (repeatedLoad) {
         if (steppedLoad) {
@@ -1045,7 +1047,7 @@ function runStaggeredPatient(data, index) {
 
 function runPatientCycles(token, profile, doctor, data, index, label) {
   const name = profile.name;
-  const doctorId = resolveDoctorId(doctor);
+  const doctorId = patientOnly ? undefined : resolveDoctorId(doctor);
   let successful = 0;
   const usedSlots = new Set();
   for (let cycle = 0; cycle < cyclesPerPatient; cycle++) {
@@ -1055,10 +1057,12 @@ function runPatientCycles(token, profile, doctor, data, index, label) {
         profile.illnessId = addIllness(token, profile);
         addSymptom(token, profile);
       }
-      profile.appointmentId = bookAppointment(token, doctorId, profile, usedSlots,
-        doctor.availability?.data?.timezone, data.slots[cycle * patientCount + index]);
-      acceptAppointment(doctor, profile);
-      verifyLoadPayment(token, doctor, profile);
+      if (!patientOnly) {
+        profile.appointmentId = bookAppointment(token, doctorId, profile, usedSlots,
+          doctor.availability?.data?.timezone, data.slots[cycle * patientCount + index]);
+        acceptAppointment(doctor, profile);
+        verifyLoadPayment(token, doctor, profile);
+      }
       successful++;
     } catch (error) {
       failed.add(1, {journey:name});
