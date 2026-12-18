@@ -1,0 +1,8 @@
+{
+  "name": "hami-load",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Hami Care k6 load testing suite",
+  "scripts": { "test:load": "node run-hami.cjs" },
+  "dependencies": { "playwright-core": "1.65.2" }
+}

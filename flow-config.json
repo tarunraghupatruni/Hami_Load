@@ -1,0 +1,181 @@
+{
+  "doctor": {
+    "mode": "new",
+    "signupGender": "Male",
+    "sendConfirmPassword": true,
+    "availability": {}
+  },
+  "patient": {
+    "signupGender": "Female",
+    "profile": {
+      "firstName": "Test",
+      "lastName": "Patient"
+    },
+    "child": {
+      "name": "Test Child",
+      "dob": "2020-05-10",
+      "gender": "Male"
+    },
+    "adult": {
+      "name": "Test Adult",
+      "dob": "1959-03-18",
+      "gender": "Male",
+      "relationship": "Father"
+    },
+    "women": {
+      "name": "Test Woman",
+      "dob": "1995-06-15",
+      "gender": "Female",
+      "relationship": "Sister"
+    }
+  },
+  "dependentTypes": {
+    "child": "",
+    "adult": "",
+    "women": ""
+  },
+  "illness": {
+    "name": "QA test illness",
+    "notes": "Synthetic QA record",
+    "severityScore": 3
+  },
+  "symptom": {
+    "name": "Cough",
+    "notes": "Synthetic QA symptom",
+    "severity": "MILD"
+  },
+  "appointment": {
+    "acceptAction": "accept",
+    "body": {
+      "consultationType": "ILLNESS",
+      "consultationReason": "ILLNESS_REVIEW",
+      "mode": "online"
+    }
+  },
+  "responsePaths": {
+    "otp": [
+      "data.otp"
+    ],
+    "accessToken": [
+      "data.accessToken",
+      "data.access_token",
+      "data.token",
+      "data.tokens.accessToken",
+      "accessToken",
+      "access_token",
+      "token"
+    ],
+    "doctorId": [
+      "data.doctorDetails.doctorId",
+      "data.doctorDetails.doctor_id",
+      "data.doctorDetails.id",
+      "data.doctorDetails._id",
+      "data.doctorId",
+      "data.doctor_id",
+      "doctorId",
+      "doctor_id",
+      "data.doctor.doctorId",
+      "data.doctor.id",
+      "data.doctor._id",
+      "data.doctorProfile.doctorId",
+      "data.doctorProfile.id",
+      "data.doctorProfile._id",
+      "data.profile.doctorId",
+      "data.profile.id",
+      "data.profile._id",
+      "doctor.id",
+      "doctor._id",
+      "profile.doctorId",
+      "profile.id",
+      "profile._id",
+      "data.id",
+      "data._id",
+      "id",
+      "_id"
+    ],
+    "childId": [
+      "data.childId",
+      "data.child.id",
+      "data.child._id",
+      "data.id",
+      "data._id"
+    ],
+    "adultId": [
+      "data.dependentId",
+      "data.elderId",
+      "data.elder.id",
+      "data.elder._id",
+      "data.id",
+      "data._id"
+    ],
+    "womenId": [
+      "data.profileId",
+      "data.profile.id",
+      "data.profile._id",
+      "data.id",
+      "data._id"
+    ],
+    "illnessId": [
+      "data.illnessId",
+      "data.illness.id",
+      "data.illness._id",
+      "data.id",
+      "data._id"
+    ],
+    "appointmentId": [
+      "data.appointmentId",
+      "data.appointment.id",
+      "data.appointment._id",
+      "data.id",
+      "data._id"
+    ],
+    "parentId": [
+      "data.self.id",
+      "data.self._id",
+      "data.profile.id",
+      "data.profile._id",
+      "data.dependentId",
+      "data.id",
+      "data._id",
+      "id",
+      "_id"
+    ],
+    "children": [
+      "data.children",
+      "data.items",
+      "data",
+      "children",
+      "items",
+      ""
+    ],
+    "adults": [
+      "data.elders",
+      "data.adults",
+      "data.dependents",
+      "data.items",
+      "data",
+      "elders",
+      "dependents",
+      "items",
+      ""
+    ],
+    "slots": [
+      "data.slots",
+      "data.availableSlots",
+      "data",
+      "slots",
+      "availableSlots",
+      ""
+    ],
+    "slotStart": [
+      "scheduledAt",
+      "startAt",
+      "startsAt",
+      "startTime",
+      "start",
+      "dateTime",
+      "datetime",
+      "time"
+    ]
+  }
+}

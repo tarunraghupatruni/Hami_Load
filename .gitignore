@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+node_modules/
+reports/
+work/
+data/*.csv
+data/*slots*.json
+*.log
