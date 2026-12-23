@@ -42,6 +42,8 @@ const paymentFlow = ['payment-order', 'payment-verify'].includes(kind);
 const completed = new Counter('flows_completed');
 const failed = new Counter('flows_failed');
 const patientSignups = new Counter('patient_signups');
+const patientOtpVerified = new Counter('patient_otp_verified');
+const signupAccountResult = new Counter('signup_account_result');
 const quickLogFormsUnavailable = new Counter('quick_log_forms_unavailable');
 const batchPatientNames = [
   'Ananya Rao', 'Arjun Mehta', 'Meera Nair', 'Rohan Shah', 'Isha Patel',
@@ -49,6 +51,7 @@ const batchPatientNames = [
 ];
 const accepted = new Counter('appointments_accepted');
 const profiles = ['child', 'adult', 'women'];
+const steppedProfiles = ['child', 'adult'];
 const approvalFlow = ['doctor-prepare', 'doctor-onboard', 'paired-resume'].includes(kind);
 const prodLoad = kind === 'load-prod';
 const stagingLoad = kind === 'load-staging';
@@ -56,6 +59,20 @@ const cloudStaging = stagingLoad && __ENV.HAMI_CLOUD_STAGING === '1';
 const steppedProd = prodLoad && __ENV.HAMI_STEPPED_PROD === '1';
 const steppedLoad = cloudStaging || steppedProd;
 const patientOnly = steppedProd && __ENV.HAMI_BOOK_APPOINTMENTS !== '1';
+const reusePatients = steppedProd && __ENV.HAMI_REUSE_PATIENTS === '1';
+const completionMode = steppedProd && __ENV.HAMI_COMPLETE_JOURNEYS === '1';
+const patientLogins = new Counter('patient_logins');
+const existingLoginAttempts = new Counter('existing_patient_login_attempts');
+const patientAccounts = reusePatients ? new SharedArray('existing Hami test patients', () => {
+  if (!__ENV.HAMI_PATIENT_ROSTER) throw new Error('Set HAMI_PATIENT_ROSTER to the verified patient email list.');
+  const emails = open(__ENV.HAMI_PATIENT_ROSTER).split(/\r?\n/).map(email => email.trim()).filter(Boolean);
+  if (emails.some(email => !/^(?:user\d+@gmail\.com|k6-[a-z0-9-]+-patient-(?:child|adult|women)-\d+-[a-z0-9]+@[a-z0-9.-]+)$/i.test(email))) {
+    throw new Error('The roster must contain previously generated k6 test patient emails, one per line.');
+  }
+  const unique = [...new Set(emails.map(email => email.toLowerCase()))];
+  if (unique.length < vus) throw new Error('Only ' + unique.length + ' distinct test accounts in roster; need ' + vus + '.');
+  return unique.slice(0,vus);
+}) : null;
 const loadFlow = kind === 'load-dev' || prodLoad || stagingLoad;
 const batchSetting = __ENV.LOAD_BATCH_USERS ?? (prodLoad ? __ENV.PROD_BATCH_USERS : __ENV.DEV_BATCH_USERS);
 const batchMode = batchSetting !== undefined;
@@ -220,7 +237,7 @@ export const options = {
     checks: ['rate>0.99'],
     'http_req_duration{traffic:backend}': ['min>=0'],
     ...(!patientOnly ? { 'http_req_duration{name:POST /user/appointments}': ['p(95)<2000'] } : {}),
-    ...(batchMode || repeatedLoad ? { patient_signups: ['count==' + patientCount] } : {}),
+    ...(reusePatients ? { patient_logins: ['count==' + patientCount] } : batchMode || repeatedLoad ? { patient_signups: ['count==' + patientCount] } : {}),
     flows_completed: ['count==' + patientCount],
     ...(!patientOnly ? { appointments_accepted: ['count==' + expectedAppointments] } : {}),
     ...(loadStage !== 'booking' ? { payment_orders_created: ['count==' + expectedAppointments] } : {}),
@@ -256,6 +273,7 @@ function logApiResult(route, response) {
   console.log(route + ' | ' + (response.status ? 'HTTP ' + response.status : 'No HTTP response'));
 }
 function api(method, pathPattern, step, input = {}) {
+  if (steppedProd && !reusePatients && exec.vu.idInTest > 0) thinkTime();
   if (!catalog.has(method + ' ' + pathPattern)) throw new Error(step + ': operation missing from Swagger catalog');
   const path = pathPattern.replace(/\{([^{}]+)\}/g, (_, field) => {
     const value = (input.path || {})[field];
@@ -336,7 +354,7 @@ function approvalDoctorEmail(profile) {
 }
 
 function requestOtpStep(path, step, body) {
-  const retries = batchMode ? (stagingLoad ? 5 : 1) : 0;
+  const retries = completionMode ? 3 : batchMode ? (stagingLoad ? 5 : 1) : 0;
   for (let attempt = 0; ; attempt++) {
     try {
       return api('POST', path, step, {body});
@@ -367,11 +385,11 @@ function extractSignupOtp(response, label) {
     'Check the test inbox or use a server-approved OTP fixture. Response keys: ' + keys(response) +
     '; data keys: ' + keys(response?.data) + '.');
 }
-function registerAndLogin(role, profile, fixedEmail, userNumber = exec.vu.idInTest) {
+function registerAndVerify(role, profile, fixedEmail, userNumber = exec.vu.idInTest) {
   const doctor = role === 'doctor';
   const label = profile ? role + ' ' + profile : role;
   const prefix = doctor ? '/doctor' : '';
-  const email = fixedEmail || ['k6', runId, role, profile || null, userNumber, Math.random().toString(36).slice(2, 9)].filter(Boolean).join('-') + '@' + domain;
+  const email = fixedEmail || (completionMode && !doctor ? 'user' + runId + String(userNumber).padStart(5, '0') + '@gmail.com' : ['k6', runId, role, profile || null, userNumber, Math.random().toString(36).slice(2, 9)].filter(Boolean).join('-') + '@' + domain);
   const registration = requestOtpStep(prefix + '/signup', label + ' signup', {
       email,
       password,
@@ -386,6 +404,13 @@ function registerAndLogin(role, profile, fixedEmail, userNumber = exec.vu.idInTe
   }
   const otp = extractSignupOtp(registration, label);
   requestOtpStep(prefix + '/verify_otp', label + ' verify OTP', { email, otp, device: 'android' });
+  return email;
+}
+
+function registerAndLogin(role, profile, fixedEmail, userNumber = exec.vu.idInTest) {
+  const email = registerAndVerify(role,profile,fixedEmail,userNumber);
+  const prefix = role === 'doctor' ? '/doctor' : '';
+  const label = profile ? role + ' ' + profile : role;
   return extract(api('POST', prefix + '/login', label + ' login', {
     body: { email, password, device: 'android' },
   }), 'accessToken');
@@ -596,7 +621,7 @@ function bookAppointment(token, doctorId, profile, usedSlots, timezone, reserved
       ...config.appointment.body,
       ...(profile.name === 'child' ? { childId: profile.bookingId } : { dependentId: profile.bookingId }),
       ...(dependentType ? { dependentType } : {}),
-      ...(profile.name === 'women'
+      ...((profile.generalConsultation || ['women','self'].includes(profile.name))
         ? { consultationType: 'GENERAL', consultationReason: 'GENERAL' }
         : { illnessId: profile.illnessId }),
       doctorId, scheduledAt: new Date(slot).toISOString(),
@@ -772,6 +797,14 @@ function signupCooldown(error) {
 }
 
 function patientForSlotDiscovery() {
+  if (reusePatients) {
+    existingLoginAttempts.add(1);
+    const token = extract(api('POST', '/login', 'existing patient login for slot discovery', {
+      body:{email:patientAccounts[0],password,device:'android'},
+    }), 'accessToken');
+    patientLogins.add(1);
+    return {token,index:0};
+  }
   for (let index = 0; index < (batchMode ? patientCount : 1); index++) {
     const name = profiles[index % profiles.length];
     try {
@@ -922,12 +955,125 @@ function verifyLoadPayment(token, doctor, profile) {
   paid.add(1, { profile: profile.name });
 }
 
+const patientReadGroups = [
+  ['/user/profile'],
+  ['/user/child', '/user/elder'],
+  ['/user/quick_logs'],
+  ['/user/hami-finance/members','/user/hami-finance/budgets/{month}'],
+];
+let existingPatientLoggedIn = false;
+let existingPatientCompleted = false;
+let existingPatientRejected = false;
+let existingPatientLoginAttempts = 0;
+let existingPatientBookingAttempted = false;
+let existingPatientBookingAccepted = false;
+let existingPatientFinanceAttempted = false;
+let existingPatientFinanceCompleted = false;
+
+function thinkTime() {
+  if (!completionMode) sleep(3 + Math.random() * 5);
+}
+
+function existingBookingProfile(token) {
+  for (const [name, path, listKey] of [
+    ['child', '/user/child', 'allChilds'],
+    ['adult', '/user/elder', 'allElders'],
+  ]) {
+    const response = api('GET', path, 'find existing booking profile', {token});
+    thinkTime();
+    const records = (response.data || response)[listKey];
+    const record = Array.isArray(records) && records.find(item => item.id || item._id || item.childId || item.elderId || item.dependentId);
+    if (record) {
+      const id = String(record.id || record._id || record.childId || record.elderId || record.dependentId);
+      return {name, id, bookingId:id, bookingProfile:record, generalConsultation:true};
+    }
+  }
+  const created = api('POST', '/user/child', 'create test booking profile', {token, body:config.patient.child});
+  const id = extract(created, 'childId');
+  return {name:'child', id, bookingId:id, bookingProfile:created, generalConsultation:true};
+}
+
+function runExistingPatient(data, index) {
+  if (index >= patientAccounts.length) exec.test.abort('No test account assigned to VU ' + exec.vu.idInTest);
+  if (existingPatientRejected || (!loadPatientToken && existingPatientLoginAttempts >= 2)) { sleep(30); return; }
+
+  try {
+    if (!existingPatientLoggedIn && data.firstPatientIndex === index && data.firstPatient) {
+      loadPatientToken = data.firstPatient;
+      existingPatientLoginAttempts = 1;
+      existingPatientLoggedIn = true;
+      thinkTime();
+    }
+    if (!loadPatientToken) {
+      existingPatientLoginAttempts++;
+      existingLoginAttempts.add(1);
+      loadPatientToken = extract(api('POST', '/login', 'existing patient login', {
+        body:{email:patientAccounts[index], password, device:'android'},
+      }), 'accessToken');
+      if (!existingPatientLoggedIn) {
+        patientLogins.add(1);
+        existingPatientLoggedIn = true;
+      }
+      thinkTime();
+    }
+
+    if (!patientOnly && !existingPatientBookingAttempted) {
+      existingPatientBookingAttempted = true;
+      const profile = existingBookingProfile(loadPatientToken);
+      const doctor = data.doctors[data.doctorIndexes[index]];
+      thinkTime();
+      profile.appointmentId = bookAppointment(loadPatientToken,resolveDoctorId(doctor),profile,new Set(),
+        doctor.availability?.data?.timezone,data.slots[index]);
+      thinkTime();
+      acceptAppointment(doctor,profile);
+      existingPatientBookingAccepted = true;
+      thinkTime();
+    }
+
+    if (!existingPatientFinanceAttempted) {
+      existingPatientFinanceAttempted = true;
+      const pacedApi = (method, path, step, input) => {
+        const response = api(method, path, step, input);
+        thinkTime();
+        return response;
+      };
+      const receipt = http.file(financeReceipt, 'hami-qa-receipt.png', 'image/png');
+      runFinance(pacedApi, loadPatientToken, receipt, runId + '-existing-' + (index + 1), true);
+      existingPatientFinanceCompleted = true;
+    }
+
+    // Different users start in different modules and rotate across the modules.
+    const group = patientReadGroups[(index + exec.vu.iterationInScenario) % patientReadGroups.length];
+    for (const path of group) {
+      const params = path.endsWith('/{month}') ? {month:new Date().toISOString().slice(0,7)} : undefined;
+      api('GET', path, 'existing patient activity', {token:loadPatientToken,path:params});
+      thinkTime();
+    }
+    if (!existingPatientCompleted && existingPatientFinanceCompleted && (patientOnly || existingPatientBookingAccepted)) {
+      completed.add(1, {journey:'existing-patient'});
+      existingPatientCompleted = true;
+    }
+  } catch (error) {
+    failed.add(1, {journey:'existing-patient'});
+    console.warn('VU ' + exec.vu.idInTest + ': ' + error.message);
+    if (error.httpStatus === 401 || error.httpStatus === 403) {
+      if (!loadPatientToken) existingPatientRejected = true;
+      else loadPatientToken = undefined;
+    }
+    if (!loadPatientToken && ![0,408,429,500,502,503,504].includes(error.httpStatus)) existingPatientRejected = true;
+    // Legacy looping modes may retry a transient failure in a later iteration.
+    if (!completionMode) sleep(30 + Math.random() * 30);
+  }
+}
+
 function runLoadIteration(data, index) {
   if (steppedLoad && !patientOnly && !data.slots[index]) {
     exec.test.abort('No preassigned appointment slot for VU ' + exec.vu.idInTest + '.');
   }
-  const profileIndex = index % profiles.length;
-  const name = profiles[profileIndex];
+  if (reusePatients) return runExistingPatient(data,index);
+  const profileChoices = steppedProd ? steppedProfiles : profiles;
+  const profileIndex = index % profileChoices.length;
+  const name = profileChoices[profileIndex];
   try {
     if (exec.vu.iterationInScenario === 0) {
       if (registrationGate && !(liveSlotLoad && index === 0)) {
@@ -980,12 +1126,12 @@ function runLoadIteration(data, index) {
         const gate = http.post(registrationGate, null, registrationGateParams);
         if (gate.status === 200) signupDrainUntil = gate.json().drainUntil;
         else console.warn('Could not close the signup gate; stop this run if new signups continue.');
-      } else {
+      } else if (!completionMode) {
         exec.test.abort('OTP rate limit reached. Coordinate a higher test quota before rerunning.');
       }
     }
   }
-  sleep(2 + Math.random() * 3);
+  if (!completionMode) sleep(2 + Math.random() * 3);
 }
 function registerBatchPatient(name, userNumber) {
   if (!registrationGate) return registerAndLogin('patient', name, undefined, userNumber);
@@ -1070,6 +1216,23 @@ function runPatientCycles(token, profile, doctor, data, index, label) {
     }
   }
   if (successful === cyclesPerPatient) completed.add(1, {journey:name});
+}
+
+export function signupOnly() {
+  const index = exec.scenario.iterationInTest;
+  const profile = steppedProfiles[index % steppedProfiles.length];
+  const email = 'user' + runId + String(index + 1).padStart(5, '0') + '@gmail.com';
+  try {
+    registerAndVerify('patient',profile,email,index+1);
+    patientOtpVerified.add(1);
+    signupAccountResult.add(1,{email,outcome:'verified'});
+    completed.add(1,{journey:'signup-only'});
+  } catch (error) {
+    signupAccountResult.add(1,{email,outcome:'failed'});
+    failed.add(1,{journey:'signup-only'});
+    console.warn('Signup-only iteration ' + (index+1) + ': ' + error.message);
+    sleep(error.httpStatus === 429 ? signupCooldown(error) : 30 + Math.random()*30);
+  }
 }
 
 export default function (data) {

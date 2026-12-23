@@ -41,3 +41,13 @@ Install Node.js, run npm install, and install the Playwright Chromium browser wi
 Run node run-hami.cjs. Reports are saved under reports/. The regular runner supports up to 1,000 users. Larger stepped booking tests use hami-cloud.js.
 
 Keep .env, doctor CSVs, generated reports and checkout screenshots outside version control.
+
+## Completion-based production scenarios
+
+Use Node.js 22 or later, configure BASE_URL and HAMI_LOAD_USERS in .env, and supply TEST_PASSWORD through the environment. Set HAMI_PROD_DOCTOR_EMAILS to the comma-separated 16 approved test doctor emails, or place their roster in data/prod-doctors.csv. Alternatively set HAMI_PROD_DOCTOR_ROSTER to its path. Set K6_BINARY if k6 is not on PATH.
+
+- node run-stepped-report.cjs new creates accounts and executes one patient journey per VU.
+- node run-stepped-report.cjs existing uses the verified roster at data/patient-emails-verified.txt, or HAMI_EXISTING_PATIENT_ROSTER.
+- node run-stepped-report.cjs signup creates and verifies accounts only, using the dedicated scheduled signup scenario.
+
+The new and existing scenarios run a single iteration per VU with a 24-hour maximum. Each journey uses synchronous API requests and the configured appointment and finance flow. Reports are saved in reports/ as the Grafana HTML dashboard, k6 JSON, and JMeter-style HTML and Markdown. Keep patient rosters and credentials local.

@@ -44,6 +44,7 @@ function writeLoadReports(folder, summary, context, rows) {
     (context.finishedAt - context.startedAt)) / 1000;
   const peak = metric('vus').max;
   const configured = context.patientTarget;
+  const vuTarget = context.vuTarget ?? configured;
   const flagged = rows.filter(row => row.label !== 'TOTAL' && (row.p95 > 3000 || row.errorRate > 0.01));
   const reasons = [];
   const critical = !total?.samples || duration <= 0 || !(total.throughput > 0) || total.errorRate > 0.05;
@@ -52,20 +53,24 @@ function writeLoadReports(folder, summary, context, rows) {
   if (total?.errorRate > 0.05) reasons.push('The overall backend error rate exceeded 5%.');
   else if (total?.errorRate > 0.01) reasons.push('The overall backend error rate exceeded 1%.');
   if (!Number.isFinite(peak)) reasons.push('Peak virtual-user count was unavailable.');
-  else if (peak < configured) reasons.push('The run did not reach the configured virtual-user target.');
+  else if (vuTarget > 0 && peak < vuTarget) reasons.push('The run did not reach the configured virtual-user target.');
   if (flagged.length) reasons.push(flagged.length + ' endpoint(s) breached at least one SLA.');
   if (context.exitCode !== 0 || context.interrupted) reasons.push('k6 stopped early, reported an error, or failed a configured threshold.');
   const verdict = critical ? 'CRITICAL' : reasons.length ? 'DEGRADED' : 'PASS';
   if (!reasons.length) reasons.push('The run reached the VU target, recorded backend traffic and stayed within the latency and error limits.');
   const overview = [
     ['Target API', context.apiBase],
-    ['Peak VUs / target', (peak ?? 'Unavailable') + ' / ' + configured],
+    ...(context.scenario ? [['Scenario', context.scenario === 'signup' ? 'New account signup and OTP verification only' : context.scenario === 'new' ? 'New account and patient flow' : 'Existing account and patient activity']] : []),
+    [vuTarget > 0 ? 'Peak VUs / target' : 'Peak VUs', vuTarget > 0 ? (peak ?? 'Unavailable') + ' / ' + vuTarget : (peak ?? 'Unavailable')],
     ['Total duration', fmt(duration) + ' seconds'],
     ['Backend samples', total?.samples ?? 0],
     ['Backend throughput', fmt(total?.throughput) + ' req/sec'],
     ['Overall backend error rate', total ? fmt(total.errorRate * 100) + '% (' + total.errors + ')' : 'Unavailable'],
-    ['Completed patient flows', (metric('flows_completed').count ?? 0) + ' / ' + configured],
-    ['Verified sandbox payments', (metric('payments_verified').count ?? 0) + ' / ' + context.appointmentTarget],
+    ...(summary.metrics?.patient_logins ? [['Existing patients logged in', (metric('patient_logins').count ?? 0) + ' / ' + configured], ['Login attempts', metric('existing_patient_login_attempts').count ?? 0]] : []),
+    ...(summary.metrics?.patient_signups ? [['New patient signups', (metric('patient_signups').count ?? 0) + ' / ' + configured]] : []),
+    [context.scenario === 'signup' ? 'OTP-verified new accounts' : 'Completed patient flows', (metric('flows_completed').count ?? 0) + ' / ' + configured],
+    ...(context.appointmentTarget > 0 ? [['Accepted appointments', (metric('appointments_accepted').count ?? 0) + ' / ' + context.appointmentTarget]] : []),
+    ...((context.paymentTarget ?? context.appointmentTarget) > 0 ? [['Verified sandbox payments', (metric('payments_verified').count ?? 0) + ' / ' + (context.paymentTarget ?? context.appointmentTarget)]] : []),
     ['k6 exit code', context.exitCode],
   ];
   const table = rows.map(row => [

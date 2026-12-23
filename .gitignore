@@ -7,3 +7,5 @@ work/
 data/*.csv
 data/*slots*.json
 *.log
+
+data/*.txt

@@ -12,17 +12,21 @@ if ((!staging && !production) || !Number.isInteger(target) || target < 1 || targ
 const stages = [];
 for (let step = 1; step <= 5; step++) {
   const users = Math.ceil(target * step / 5);
-  stages.push({ duration: '3m', target: users });
-  stages.push({ duration: step === 5 ? (__ENV.HAMI_PEAK_HOLD || '10m') : '2m', target: users });
+  stages.push({ duration: __ENV.HAMI_STEP_RAMP || '3m', target: users });
+  stages.push({ duration: step === 5 ? (__ENV.HAMI_PEAK_HOLD || '10m') : (__ENV.HAMI_STEP_HOLD || '2m'), target: users });
 }
-stages.push({ duration: '3m', target: 0 });
+stages.push({ duration: __ENV.HAMI_RAMP_DOWN || '3m', target: 0 });
 
 export const options = {
   ...journeyOptions,
   setupTimeout: '20m',
   cloud: { name: production && __ENV.HAMI_BOOK_APPOINTMENTS !== '1' ? 'Hami Care concurrent patient journey' : 'Hami Care concurrent appointment journey' },
   scenarios: {
-    [production ? 'prod_stepped' : 'staging_cloud']: { executor: 'ramping-vus', startVUs: 0, stages, gracefulRampDown: '30s' },
+    [production ? 'prod_stepped' : 'staging_cloud']: __ENV.HAMI_COMPLETE_JOURNEYS === '1'
+      ? { executor: 'per-vu-iterations', vus: target, iterations: 1, maxDuration: '24h', gracefulStop: '5m' }
+      : target === 1
+      ? { executor: 'constant-vus', vus: 1, duration: __ENV.HAMI_SINGLE_USER_DURATION || __ENV.HAMI_PEAK_HOLD || '2m', gracefulStop: '0s' }
+      : { executor: 'ramping-vus', startVUs: 0, stages, gracefulRampDown: '30s' },
   },
 };
 

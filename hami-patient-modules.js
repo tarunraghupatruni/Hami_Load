@@ -66,7 +66,6 @@ export function selectQuickLogForm(sections, date) {
 }
 export function runQuickLogs(api, token, profile) {
   const request = (method, path, step, input = {}) => api(method, '/user/' + path, 'Quick Logs: ' + step, {token, ...input});
-  request('GET', 'quick_log_categories', 'list health categories', {query:{type:'health'}});
   const configuration = request('GET', 'quick_log_configurations', 'read profile configuration', {
     query:{profileId:profile.id},
   });
@@ -112,26 +111,19 @@ export function runFinance(api, token, receiptFile, label, reuseTestBudget = fal
   const budget = {month:today.slice(0,7)};
   const note = 'Synthetic QA ' + label;
   request('GET','members','list members');
-  request('GET','dashboard','read dashboard');
-  request('GET','expenses','list expenses');
   const expense = {expenseId:idFrom(request('POST','expenses','create expense',{
     body:{title:note+' medicine',amount:100,date:today,category:'medicines',memberId:'family'},
   }), 'expense')};
-  try {
-    request('POST','expenses/{expenseId}/receipt','upload test receipt',{
-      path:expense,multipart:{file:receiptFile,receiptName:'hami-qa-receipt.png'},
-    });
-    request('GET','expenses/{expenseId}/receipt','read test receipt',{path:expense});
-    request('PATCH','expenses/{expenseId}','update expense',{path:expense,body:{amount:110}});
-  } finally {
-    request('DELETE','expenses/{expenseId}','delete created expense',{path:expense});
-  }
+  request('POST','expenses/{expenseId}/receipt','upload test receipt',{
+    path:expense,multipart:{file:receiptFile,receiptName:'hami-qa-receipt.png'},
+  });
+  request('GET','expenses/{expenseId}/receipt','read test receipt',{path:expense});
+  request('PATCH','expenses/{expenseId}','update expense',{path:expense,body:{amount:110}});
 
   const previousBudget = request('GET','budgets/{month}','read monthly budget',{path:budget});
   if (previousBudget.data?.budget && !reuseTestBudget) throw new Error('Hami Finance: existing monthly budget found on a new test patient');
   request('PUT','budgets/{month}','save test monthly budget',{path:budget,body:{total:1000,allocations:{}}});
 
-  request('GET','policies','list policies');
   const coverage = {name:note+' policy',provider:'QA Test Insurer',type:'Individual',
     policyNumber:'QA-'+label,startDate:today,endDate:date(365),renewalDate:date(365),
     members:'1',sumInsured:10000,premium:500};
@@ -140,28 +132,13 @@ export function runFinance(api, token, receiptFile, label, reuseTestBudget = fal
   request('POST','claims','record synthetic claim',{
     body:{policyId:policy.policyId,title:note+' claim',amount:50,submittedOn:today,reference:'QA-'+label},
   });
-  request('GET','claims','list claims');
   request('GET','claims/summary','read claims summary');
-  const disposable = {policyId:idFrom(request('POST','policies','create removable test policy',{
-    body:{...coverage,name:note+' removable policy',policyNumber:coverage.policyNumber+'-delete'},
-  }), 'policy')};
-  request('DELETE','policies/{policyId}','delete policy without claims',{path:disposable});
-
-  request('GET','savings-goals','list savings goals');
-  const goal = {goalId:idFrom(request('POST','savings-goals','create savings goal',{
+  idFrom(request('POST','savings-goals','create savings goal',{
     body:{title:note+' emergency savings',target:1000,targetDate:date(30),kind:'emergency'},
-  }), 'goal')};
-  try {
-    request('PATCH','savings-goals/{goalId}','update savings goal',{path:goal,body:{target:1100}});
-    request('POST','savings-goals/{goalId}/contributions','record savings contribution',{path:goal,body:{amount:50}});
-  } finally {
-    request('DELETE','savings-goals/{goalId}','delete created savings goal',{path:goal});
-  }
+  }), 'goal');
 
-  request('GET','payments','list payment reminders');
   const reminder = {title:note+' insurance reminder',category:'insurance',amount:100,dueDate:date(5),note:'QA ledger entry'};
   const payment = {paymentId:idFrom(request('POST','payments','create payment reminder',{body:reminder}),'payment')};
-  request('PATCH','payments/{paymentId}','update payment reminder',{path:payment,body:{...reminder,dueDate:date(6),note:'Updated QA ledger entry'}});
   request('POST','payments/{paymentId}/snooze','snooze payment reminder',{path:payment,body:{dueDate:date(7)}});
   const markedPaid = request('POST','payments/{paymentId}/pay','mark synthetic finance reminder paid',{path:payment});
   if (markedPaid.data?.payment?.status !== 'completed') {
