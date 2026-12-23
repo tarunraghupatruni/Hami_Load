@@ -51,3 +51,57 @@ Use Node.js 22 or later, configure BASE_URL and HAMI_LOAD_USERS in .env, and sup
 - node run-stepped-report.cjs signup creates and verifies accounts only, using the dedicated scheduled signup scenario.
 
 The new and existing scenarios run a single iteration per VU with a 24-hour maximum. Each journey uses synchronous API requests and the configured appointment and finance flow. Reports are saved in reports/ as the Grafana HTML dashboard, k6 JSON, and JMeter-style HTML and Markdown. Keep patient rosters and credentials local.
+
+
+
+--------5000 users 30 min--------
+
+change env user = 5000
+
+
+Set-Location 'C:\Users\Tarun\Downloads\Hami_Care_k6_End_to_End_Flows'
+
+Remove-Item Env:HAMI_BATCH_USERS,Env:DEV_BATCH_USERS,Env:PROD_BATCH_USERS,Env:LOAD_BATCH_USERS -ErrorAction SilentlyContinue
+
+$env:TEST_PASSWORD = Read-Host 'Enter production test password' -MaskInput
+
+node .\run-stepped-report.cjs
+
+
+-------with login -----
+Set-Location 'C:\Users\Tarun\Downloads\Hami_Care_k6_End_to_End_Flows'
+
+Remove-Item Env:HAMI_BATCH_USERS,Env:DEV_BATCH_USERS,Env:PROD_BATCH_USERS,Env:LOAD_BATCH_USERS -ErrorAction SilentlyContinue
+
+$env:TEST_PASSWORD = Read-Host 'Enter shared production test password' -MaskInput
+
+node .\run-stepped-report.cjs
+
+
+------with scenario -1 create account and then flow --------
+Scenario 1 — Create new users and complete patient flow
+Set-Location 'C:\Users\Tarun\Downloads\Hami_Care_k6_End_to_End_Flows'
+$env:TEST_PASSWORD = Read-Host 'Enter test password' -MaskInput
+node .\run-stepped-report.cjs new
+
+------with scenario -2 use existing login credentials -------
+Scenario 2 — Use existing user credentials
+Set-Location 'C:\Users\Tarun\Downloads\Hami_Care_k6_End_to_End_Flows'
+
+$env:HAMI_EXISTING_PATIENT_ROSTER = Join-Path (Get-Location) 'data\patient-emails-latest-5000.txt'
+
+node .\run-stepped-report.cjs existing
+
+
+
+-----with existing 5000 users for 1h30min------
+Set-Location 'C:\Users\Tarun\Downloads\Hami_Care_k6_End_to_End_Flows'
+
+$env:HAMI_EXISTING_PATIENT_ROSTER = Join-Path (Get-Location) 'data\patient-emails-latest-5000.txt'
+
+$env:HAMI_STEP_RAMP = '10m'
+$env:HAMI_STEP_HOLD = '0s'
+$env:HAMI_PEAK_HOLD = '35m'
+$env:HAMI_RAMP_DOWN = '5m'
+
+node .\run-stepped-report.cjs existing
